@@ -8,14 +8,94 @@ jobs:
   build:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - name: Test and Build
-        working-directory: dn.exe/dn-rs
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Locate project, verify files, check, test, and build
+        shell: pwsh
         run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $false
+
+          # 1) Find Cargo.toml safely without failing on hardcoded working-directory
+          $preferred = Join-Path $env:GITHUB_WORKSPACE "dn.exe\dn-rs\Cargo.toml"
+          if (Test-Path -LiteralPath $preferred -PathType Leaf) {
+            $cargoPath = $preferred
+          } else {
+            $found = Get-ChildItem -LiteralPath $env:GITHUB_WORKSPACE -Recurse -Filter "Cargo.toml" -File | Select-Object -First 1
+            if (-not $found) {
+              Write-Host "=== Repository file tree ==="
+              Get-ChildItem -LiteralPath $env:GITHUB_WORKSPACE -Recurse -Depth 4 | ForEach-Object { $_.FullName }
+              throw "Cargo.toml was not found anywhere in the repository."
+            }
+            $cargoPath = $found.FullName
+          }
+
+          $projectDir = Split-Path -Parent $cargoPath
+          Write-Host "Using Cargo.toml: $cargoPath"
+          Write-Host "Project dir: $projectDir"
+
+          # 2) Verify src/ and all 6 required Rust files exist before building
+          $srcDir = Join-Path $projectDir "src"
+          $required = @("main.rs", "tools.rs", "sessions.rs", "selector.rs", "sr.rs", "udemy_drm.rs")
+          if (-not (Test-Path -LiteralPath $srcDir -PathType Container)) {
+            Write-Host "=== Contents of project dir ==="
+            Get-ChildItem -LiteralPath $projectDir -Force | ForEach-Object { $_.Name }
+            throw "Folder 'src' is missing next to Cargo.toml."
+          }
+
+          $missing = @()
+          foreach ($f in $required) {
+            $fp = Join-Path $srcDir $f
+            if (-not (Test-Path -LiteralPath $fp -PathType Leaf)) {
+              $missing += $f
+            }
+          }
+          if ($missing.Count -gt 0) {
+            Write-Host "=== Files currently inside src/ ==="
+            Get-ChildItem -LiteralPath $srcDir -Force | ForEach-Object { $_.Name }
+            throw ("Missing required source files in src/: " + ($missing -join ", "))
+          }
+
+          # 3) Enter project directory safely (-LiteralPath handles 'dn.exe' folder name)
+          Set-Location -LiteralPath $projectDir
+
+          # 4) Run check, unit tests, and release build with explicit exit code checks
+          Write-Host "=== cargo check ==="
+          cargo check
+          if ($LASTEXITCODE -ne 0) { throw "cargo check failed with exit code $LASTEXITCODE" }
+
+          Write-Host "=== cargo test ==="
           cargo test
+          if ($LASTEXITCODE -ne 0) { throw "cargo test failed with exit code $LASTEXITCODE" }
+
+          Write-Host "=== cargo build --release ==="
           cargo build --release
-      - uses: actions/upload-artifact@v4
+          if ($LASTEXITCODE -ne 0) { throw "cargo build --release failed with exit code $LASTEXITCODE" }
+
+          # 5) Copy to dist\dn.exe (avoids colliding with the existing 'dn.exe' source folder)
+          $exePath = Join-Path $projectDir "target\release\dn.exe"
+          if (-not (Test-Path -LiteralPath $exePath -PathType Leaf)) {
+            throw "Build finished, but dn.exe was not found at: $exePath"
+          }
+
+          $distDir = Join-Path $env:GITHUB_WORKSPACE "dist"
+          New-Item -ItemType Directory -Force -Path $distDir | Out-Null
+          $destExe = Join-Path $distDir "dn.exe"
+          Copy-Item -LiteralPath $exePath -Destination $destExe -Force
+
+          # 6) Smoke test the built executable (pipes "2" for English so stdin never hangs)
+          $sizeMB = [math]::Round((Get-Item -LiteralPath $destExe).Length / 1MB, 2)
+          Write-Host "Built artifact: $destExe ($sizeMB MB)"
+          "2" | & $destExe --help
+          if ($LASTEXITCODE -ne 0) { throw "Smoke test 'dn.exe --help' failed with exit code $LASTEXITCODE" }
+        
+      - name: Upload dn.exe artifact
+        uses: actions/upload-artifact@v4
         with:
           name: dn-windows-exe
-          path: dn.exe/dn-rs/target/release/dn.exe
+          path: dist/dn.exe
+          if-no-files-found: error
