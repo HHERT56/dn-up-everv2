@@ -1,0 +1,21 @@
+name: Build Windows dn.exe
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Test and Build
+        working-directory: dn.exe/dn-rs
+        run: |
+          cargo test
+          cargo build --release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dn-windows-exe
+          path: dn.exe/dn-rs/target/release/dn.exe
