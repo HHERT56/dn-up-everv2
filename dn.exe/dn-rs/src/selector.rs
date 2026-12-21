@@ -15,47 +15,61 @@ pub fn parse_selection(expr: &str, total: usize) -> Vec<usize> {
     let mut exclude = BTreeSet::new();
     let mut has_positive = false;
 
-    for raw in expr.split(|c: char| c.is_whitespace() || c == ',') {
-        let token = raw.trim();
-        if token.is_empty() {
-            continue;
-        }
-        let (is_neg, body) = if let Some(rest) = token.strip_prefix('!') {
+    for group in expr.split_whitespace() {
+        let (group_neg, group_body) = if let Some(rest) = group.strip_prefix('!') {
             (true, rest)
-        } else if let Some(rest) = token.strip_prefix('-') {
+        } else if let Some(rest) = group.strip_prefix('-') {
             (true, rest)
         } else {
-            (false, token)
+            (false, group)
         };
 
-        if body == "all" {
-            if is_neg {
-                exclude.extend(1..=total);
+        for raw in group_body.split(',') {
+            let token = raw.trim();
+            if token.is_empty() {
+                continue;
+            }
+            let (is_neg, body) = if let Some(rest) = token.strip_prefix('!') {
+                (true, rest)
+            } else if let Some(rest) = token.strip_prefix('-') {
+                (true, rest)
             } else {
-                has_positive = true;
-                include.extend(1..=total);
-            }
-            continue;
-        }
+                (group_neg, token)
+            };
 
-        if let Some((a, b)) = body.split_once('-') {
-            if let (Ok(x), Ok(y)) = (a.parse::<usize>(), b.parse::<usize>()) {
-                let (lo, hi) = if x <= y { (x, y) } else { (y, x) };
-                let range = lo.max(1)..=hi.min(total);
-                if is_neg {
-                    exclude.extend(range);
-                } else {
-                    has_positive = true;
-                    include.extend(range);
-                }
+            if body.is_empty() {
+                continue;
             }
-        } else if let Ok(k) = body.parse::<usize>() {
-            if k >= 1 && k <= total {
+
+            if body == "all" {
                 if is_neg {
-                    exclude.insert(k);
+                    exclude.extend(1..=total);
                 } else {
                     has_positive = true;
-                    include.insert(k);
+                    include.extend(1..=total);
+                }
+                continue;
+            }
+
+            if let Some((a, b)) = body.split_once('-') {
+                if let (Ok(x), Ok(y)) = (a.parse::<usize>(), b.parse::<usize>()) {
+                    let (lo, hi) = if x <= y { (x, y) } else { (y, x) };
+                    let range = lo.max(1)..=hi.min(total);
+                    if is_neg {
+                        exclude.extend(range);
+                    } else {
+                        has_positive = true;
+                        include.extend(range);
+                    }
+                }
+            } else if let Ok(k) = body.parse::<usize>() {
+                if k >= 1 && k <= total {
+                    if is_neg {
+                        exclude.insert(k);
+                    } else {
+                        has_positive = true;
+                        include.insert(k);
+                    }
                 }
             }
         }
@@ -80,8 +94,12 @@ mod tests {
         assert_eq!(parse_selection("1-6 -4", 10), vec![1, 2, 3, 5, 6]);
         assert_eq!(parse_selection("1-6 !2-3", 10), vec![1, 4, 5, 6]);
         assert_eq!(parse_selection("all !4,5", 6), vec![1, 2, 3, 6]);
+        assert_eq!(parse_selection("all -4,5", 6), vec![1, 2, 3, 6]);
+        assert_eq!(parse_selection("1-6 !2-3,5", 6), vec![1, 4, 6]);
+        assert_eq!(parse_selection("!4,5", 6), vec![1, 2, 3, 6]);
+        assert_eq!(parse_selection("1,3,5", 6), vec![1, 3, 5]);
+        assert_eq!(parse_selection("1-6, !4", 6), vec![1, 2, 3, 5, 6]);
         assert_eq!(parse_selection("!4", 5), vec![1, 2, 3, 5]);
         assert_eq!(parse_selection("-4", 5), vec![1, 2, 3, 5]);
     }
 }
-
