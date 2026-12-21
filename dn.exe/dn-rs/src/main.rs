@@ -4,7 +4,7 @@ mod sr;
 mod tools;
 mod udemy_drm;
 
-use directories::BaseDirs;
+use directories::{BaseDirs, UserDirs};
 use std::env;
 use std::fs;
 use std::io::{self, Write};
@@ -26,10 +26,10 @@ impl AppPaths {
         let bin_dir = data.join("bin");
         let sessions_dir = data.join("sessions");
         let cdm_dir = data.join("cdm");
-        let out_dir = base
-            .download_dir()
-            .map(|p| p.to_path_buf())
-            .unwrap_or_else(|| base.home_dir().join("Downloads"));
+             let out_dir = UserDirs::new()
+         .and_then(|u| u.download_dir().map(|p| p.to_path_buf()))
+         .unwrap_or_else(|| base.home_dir().join("Downloads"));
+
 
         fs::create_dir_all(&bin_dir)?;
         fs::create_dir_all(&sessions_dir)?;
